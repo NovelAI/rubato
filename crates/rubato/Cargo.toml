@@ -16,7 +16,7 @@ futures-util = "0.3.34"
 hex = "0.4.3"
 flate2 = "1.1.11"
 libc = "0.2.191"
-mimalloc = "0.1"
+mimalloc = "3.7"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "trace", "with-serde"] }
 parking_lot = { version = "0.13.0", default-features = false }
 prost = "0.14.6"
