@@ -1,0 +1,22 @@
+# Local Tempo 2.8.2 baseline for rubato-bench. See README.md.
+name: rubato-bench-tempo
+services:
+  tempo:
+    image: grafana/tempo:2.8.2
+    container_name: rubato-bench-tempo
+    command: ["-config.file=/etc/tempo.yaml"]
+    # The image runs as UID 10001; root avoids permission problems on the named volume.
+    user: "0"
+    environment:
+      # Makes the Go GC work harder before the Docker VM runs out of memory. Raise it
+      # if the VM has more than about 3 GiB free.
+      GOMEMLIMIT: ${TEMPO_GOMEMLIMIT:-1500MiB}
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "23200:3200" # HTTP API and /metrics
+      - "24317:4317" # OTLP gRPC
+      - "24318:4318" # OTLP HTTP
+volumes:
+  tempo-data:

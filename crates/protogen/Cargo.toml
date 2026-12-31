@@ -1,0 +1,9 @@
+[package]
+name = "protogen"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tonic-prost-build = "0.14.11"

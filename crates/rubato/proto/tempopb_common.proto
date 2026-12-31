@@ -1,0 +1,8 @@
+// Placeholder for Tempo's vendored copy of OTLP common.proto. Code generation
+// maps this package to opentelemetry_proto::tonic::common::v1, so only the
+// message name is needed here.
+syntax = "proto3";
+
+package tempopb.common.v1;
+
+message KeyValue {}

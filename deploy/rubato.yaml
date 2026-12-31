@@ -1,0 +1,180 @@
+# rubato as a cluster of identical nodes sharing one ReadWriteMany NFS volume.
+# An example: adapt the namespace, storage class, sizes and image before use.
+#
+# Each pod's name is its node name, so a restarted pod finds its own
+# directory (nodes/<pod name>/) and WAL again. Pods hold leases on their
+# directories; a pod that disappears for longer than the lease TTL (12
+# heartbeats, 60 s) has its directory adopted by a surviving pod, which
+# replays its WAL and serves its data until the pod returns. See README.md and
+# docs/architecture.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rubato-data
+  namespace: rubato
+spec:
+  storageClassName: nfs-rwx   # any class that serves ReadWriteMany NFS claims mounted with lookupcache=pos or none
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 200Gi   # e.g. 3,000 spans/s x 70 B x 168 h = about 118 GiB, plus --disk-reserve-gib
+---
+# Clients send OTLP here and Grafana queries here. Any pod answers any request.
+# The same port serves the unauthenticated /internal/* routes that nodes use
+# between themselves.
+# Add a NetworkPolicy that allows only the expected clients and the
+# StatefulSet's own pods to reach port 3200 (see README.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: rubato
+  namespace: rubato
+spec:
+  selector:
+    app.kubernetes.io/name: rubato
+  ports:
+    - {name: http, port: 3200, targetPort: http}          # Tempo HTTP API, gRPC streaming, OTLP/HTTP at /v1/traces
+    - {name: otlp-http, port: 4318, targetPort: http}     # OTLP/HTTP on Tempo's usual port
+    - {name: otlp-grpc, port: 4317, targetPort: otlp-grpc}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rubato-headless
+  namespace: rubato
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: rubato
+  ports:
+    - {name: http, port: 3200, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rubato
+  namespace: rubato
+spec:
+  replicas: 4
+  serviceName: rubato-headless
+  # Nodes are symmetric, so they may start in parallel.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rubato
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rubato
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3200"
+    spec:
+      # On SIGTERM a node writes all live traces to a segment and releases its
+      # lease. Live data is written once it passes max_live_bytes (2 GiB of
+      # encoded spans per node, about three times that in memory), and pushes
+      # are refused above twice that.
+      terminationGracePeriodSeconds: 120
+      # Nodes on separate hosts where possible, so one host failure takes
+      # down one node.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: rubato
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rubato
+          image: ghcr.io/novelai/rubato:main   # pin a commit tag before use
+          # The image's entrypoint already passes --data /data.
+          args: ["--cluster"]
+          env:
+            - name: RUBATO_NODE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: RUBATO_ADVERTISE
+              value: "$(POD_IP):3200"
+            - name: RUST_LOG
+              value: info
+            # Acknowledge pushes once written and fsync the WAL within 1 s. A
+            # machine crash or a takeover can lose the spans a node wrote in
+            # its last second, including spans other nodes forwarded to it,
+            # which clients had sent earlier; a process crash loses nothing.
+            - name: RUBATO_WAL_SYNC_MS
+              value: "1000"
+            # Segment indexes are built here before they are copied to /data.
+            - name: RUBATO_SCRATCH
+              value: /scratch
+          ports:
+            - {name: http, containerPort: 3200}
+            - {name: otlp-grpc, containerPort: 4317}
+          # Requests equal limits (Guaranteed QoS), so the node never runs on
+          # CPUs that other pods were promised. Search threads default to the
+          # CPU limit. In a test cluster, four pods of 4 CPUs answered searches,
+          # lookups and tag requests as fast as with 8, 12 or unlimited CPUs;
+          # TraceQL metrics use every search thread and took 2.6 s at 4 CPUs
+          # and 1.3 s at 8 for a one-hour range. At 1.1M spans/s over four
+          # nodes, a node used at most 5 cores (unlimited) and 11.7 GiB RSS.
+          # Memory keeps room for a node that adopts a failed peer's directory
+          # and replays its WAL into a second store while taking more pushes.
+          resources:
+            requests: {cpu: "4", memory: 24Gi}
+            limits: {cpu: "4", memory: 24Gi}
+          # Opening the store replays the WAL and can rebuild the catalog from
+          # every segment; the liveness probe waits until startup succeeded.
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+          # Liveness fails only when a WAL failed for good. Lease trouble fails
+          # readiness; on a stall of the shared volume, a liveness check on it
+          # would restart every node at once.
+          livenessProbe:
+            httpGet: {path: /live, port: http}
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: scratch, mountPath: /scratch}
+      volumes:
+        # Node-local disk, wiped on reboot; holds only files being built.
+        - name: scratch
+          emptyDir:
+            sizeLimit: 50Gi
+        - name: data
+          persistentVolumeClaim:
+            claimName: rubato-data
+---
+# A drain evicts one node at a time: each eviction moves trace ownership
+# and leaves the node's directory to be adopted or reclaimed.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rubato
+  namespace: rubato
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rubato

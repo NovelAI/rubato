@@ -1,0 +1,54 @@
+# Runs the deterministic simulation's two fault tests on random seeds, 20
+# each by default, on every push to a branch; ci.yaml
+# runs the other tests in tests/sim.rs. The job summary names the first
+# seed; a failure lists the failing seeds, and
+#   RUBATO_SIM_FIRST_SEED=<seed> RUBATO_SIM_SEEDS=1 RUBATO_SIM_LOG=/tmp/sim cargo test -p rubato --test sim cluster_keeps_acknowledged_spans
+# replays one and writes its event logs to /tmp/sim.real.<seed> and
+# /tmp/sim.simulated.<seed>, one per fault test. Like every workflow here, it
+# does not run for pull requests (see ci.yaml).
+name: simulation
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**/*.md"]
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Seeds per fault test
+        default: "20"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Build
+        run: cargo test -p rubato --test sim --no-run --locked
+      - name: Random seeds
+        env:
+          RUBATO_SIM_SEEDS: ${{ inputs.seeds || '20' }}
+        run: |
+          # The input reaches the shell only through this variable, and only
+          # as a number: bash arithmetic would run commands hidden in it.
+          case "$RUBATO_SIM_SEEDS" in ''|*[!0-9]*) echo "seeds must be a number" >&2; exit 1;; esac
+          first=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
+          echo "Seeds $first to $((first + RUBATO_SIM_SEEDS - 1)) of each fault test" | tee -a "$GITHUB_STEP_SUMMARY"
+          RUBATO_SIM_FIRST_SEED=$first cargo test -p rubato --test sim --locked cluster_keeps_acknowledged_spans -- --nocapture --test-threads=1

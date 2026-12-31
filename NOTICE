@@ -1,0 +1,18 @@
+rubato
+Copyright 2026 the rubato authors
+
+rubato is licensed under the GNU Affero General Public License, version 3
+only (AGPL-3.0-only); see LICENSE.
+
+This product includes software derived from Grafana Tempo
+(https://github.com/grafana/tempo), Copyright Grafana Labs:
+
+- crates/traceql ports parts of Tempo v2.8.2's TraceQL implementation
+  (pkg/traceql and the TraceQL evaluation of tempodb/encoding/vparquet4),
+  licensed under AGPL-3.0-only. The source files that port Tempo code name
+  the Tempo files they follow.
+- crates/traceql/tests/tempo_examples.rs embeds queries from Tempo's
+  pkg/traceql/test_examples.yaml, licensed under AGPL-3.0-only.
+- crates/rubato/proto/tempo.proto is a trimmed copy of Tempo's
+  pkg/tempopb/tempo.proto, licensed under the Apache License, Version 2.0;
+  see crates/rubato/proto/LICENSE_APACHE2.

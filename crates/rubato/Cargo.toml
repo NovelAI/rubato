@@ -1,0 +1,44 @@
+[package]
+name = "rubato"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+base64 = "0.23.1"
+bytes = "1"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+crc32fast = { version = "1.5.6", default-features = false }
+futures-util = "0.3.34"
+hex = "0.4.3"
+flate2 = "1.1.11"
+libc = "0.2.191"
+mimalloc = "0.1"
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "trace", "with-serde"] }
+parking_lot = { version = "0.13.0", default-features = false }
+prost = "0.14.6"
+quick_cache = "0.8.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["http2"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+tonic = { version = "0.14.11", features = ["gzip", "zstd", "router"] }
+tonic-prost = "0.14.11"
+tower = "0.5"
+tower-http = { version = "0.7.1", features = ["decompression-gzip"] }
+traceql = { version = "0.1.0", path = "../traceql" }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+zstd = "0.14.5"
+
+[dev-dependencies]
+rand = "0.10.5"
+tokio = { version = "1.54.2", features = ["full", "test-util"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query"] }
+tempfile = "3.27.0"
